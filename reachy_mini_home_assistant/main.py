@@ -23,6 +23,21 @@ _SLEEP_HEAD_TRANSLATION_TOLERANCE_M = 0.05
 _SLEEP_HEAD_ROTATION_TOLERANCE_RAD = 0.35
 
 
+def _ensure_motors_enabled(reachy_mini) -> None:
+    """Re-enable head motors if the daemon left them disabled.
+
+    The daemon's app manager disables the motors when an app stops while
+    the head is in the sleep pose ("Robot is asleep; leaving it limp").
+    This app's idle rest pose is the sleep pose, so after every app
+    restart the motors come up disabled and the robot stays limp: no
+    wake-up movement, no listening animation.
+    """
+    try:
+        reachy_mini.enable_motors()
+    except Exception as e:
+        logger.warning("Could not enable motors at startup: %s", e)
+
+
 def _wake_up_if_sleeping(reachy_mini) -> None:
     """Run the SDK wake-up movement if the robot starts from the sleep pose."""
     try:
@@ -88,6 +103,7 @@ class ReachyMiniHaVoice(ReachyMiniApp):
         """
         logger.info("Starting Reachy Mini for Home Assistant...")
 
+        _ensure_motors_enabled(reachy_mini)
         _wake_up_if_sleeping(reachy_mini)
 
         # Create and run the HA service
