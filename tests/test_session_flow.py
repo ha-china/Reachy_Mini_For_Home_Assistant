@@ -93,6 +93,9 @@ def test_wake_sound_finish_starts_streaming():
     assert req.start is True
     assert req.wake_word_phrase == "okay nabu"
     assert req.conversation_id == "conv-1"
+    # Regression for #73: unset volume_multiplier defaults to 0.0, and HA
+    # multiplies the mic stream by it -> STT receives pure silence.
+    assert req.audio_settings.volume_multiplier == 1.0
 
 
 def test_start_audio_streaming_immediate():
@@ -102,6 +105,7 @@ def test_start_audio_streaming_immediate():
     assert p._is_streaming_audio is True
     assert len(p.sent) == 1
     assert p.sent[0].start is True
+    assert p.sent[0].audio_settings.volume_multiplier == 1.0
 
 
 def test_tts_finished_without_continue_resets_session():
