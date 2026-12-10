@@ -45,6 +45,9 @@ def start_audio_streaming(
     """Start audio streaming immediately, without waiting for wakeup sound to finish."""
     logger.debug("Starting audio streaming for: %s", wake_word_phrase)
     request = VoiceAssistantRequest(start=True)
+    # HA multiplies incoming mic audio by audio_settings.volume_multiplier;
+    # the protobuf default is 0.0, which would silence the whole stream.
+    request.audio_settings.volume_multiplier = 1.0
     if wake_word_phrase:
         request.wake_word_phrase = wake_word_phrase
     if conversation_id:
@@ -62,6 +65,7 @@ def on_wakeup_sound_finished(protocol: VoiceSatelliteProtocol) -> None:
     protocol._pending_voice_request = None
 
     request = VoiceAssistantRequest(start=True)
+    request.audio_settings.volume_multiplier = 1.0
     if wake_word_phrase:
         request.wake_word_phrase = wake_word_phrase
     if conversation_id:
