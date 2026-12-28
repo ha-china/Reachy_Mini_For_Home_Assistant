@@ -14,6 +14,7 @@ from aioesphomeapi.api_pb2 import (  # type: ignore[attr-defined]
     HomeAssistantStateResponse,
     VoiceAssistantAudio,
     VoiceAssistantExternalWakeWord,
+    VoiceAssistantRequest,
 )
 from google.protobuf import message
 from pymicro_wakeword import MicroWakeWord
@@ -74,6 +75,16 @@ from .voice_pipeline import (
     stop as stop_pipeline,
 )
 from .wakeword_assets import download_external_wake_word
+from .wake_word_audio import (
+    VERIFICATION_TIMEOUT_CODE,
+    VERIFICATION_TIMEOUT_SECONDS,
+    WakeWordDetection,
+    audio_messages as build_verification_audio_messages,
+    buffer_wake_word_audio as buffer_verification_audio,
+    is_wake_word_audio_requested,
+    start_request as build_verification_start_request,
+    take_wake_word_audio,
+)
 
 _LOGGER = logging.getLogger(__name__)
 IDLE_RETURN_DELAY_S = 10.0
@@ -112,6 +123,15 @@ class VoiceSatelliteProtocol(APIServer):
         self._pending_voice_request: tuple[str | None, str | None] | None = None
         self._external_wake_words: dict[str, VoiceAssistantExternalWakeWord] = {}
         self._optional_mappings_loaded = False
+
+        # Wake word second verification (WAKE_WORD_AUDIO): the subscription
+        # flags of this connection, the pre-wake-word audio buffer, and the
+        # timer waiting for Home Assistant's verdict. See wake_word_audio.py.
+        self._voice_subscription_flags: int | None = None
+        self._wake_word_audio_buffer: tuple[bytes, ...] = ()
+        self._verdict_timer: threading.Timer | None = None
+        self._run_aborted = False
+        self._run_requested = False
 
         # Conversation tracking for continuous conversation
         self._conversation_id: str | None = None
@@ -306,7 +326,42 @@ class VoiceSatelliteProtocol(APIServer):
     def _clear_conversation(self) -> None:
         clear_conversation(self)
 
-    def wakeup(self, wake_word: MicroWakeWord | OpenWakeWord) -> None:
+    def _on_voice_subscription(self, subscribe: bool, flags: int) -> None:
+        """Track whether this Home Assistant connection asks for wake word audio."""
+        self._voice_subscription_flags = flags if subscribe else None
+        if not is_wake_word_audio_requested(self._voice_subscription_flags):
+            self._wake_word_audio_buffer = ()
+        _LOGGER.debug(
+            "Home Assistant %s the voice assistant (flags %s, wake word audio %s)",
+            "subscribed to" if subscribe else "unsubscribed from",
+            flags,
+            "requested" if is_wake_word_audio_requested(self._voice_subscription_flags) else "not requested",
+        )
+
+    def buffer_wake_word_audio(self, audio_chunk: bytes) -> None:
+        """Keep the chunk as audio before a wake word, when verification is active.
+
+        Called for every microphone chunk before the wake words see it, so the
+        audio is only kept while Home Assistant asks for it, the microphone is
+        not muted and no pipeline runs.
+        """
+        buffering = (
+            not self.state.is_muted
+            and not self._pipeline_active
+            and not self._timer_finished
+            and is_wake_word_audio_requested(self._voice_subscription_flags)
+        )
+        self._wake_word_audio_buffer = buffer_verification_audio(
+            self._wake_word_audio_buffer, audio_chunk, buffering
+        )
+
+    def wakeup(
+        self,
+        wake_word: MicroWakeWord | OpenWakeWord,
+        *,
+        score: float | None = None,
+        cutoff: float | None = None,
+    ) -> None:
         """Handle wake word detection - start voice pipeline."""
         if self._timer_finished:
             self._timer_finished = False
@@ -331,6 +386,20 @@ class VoiceSatelliteProtocol(APIServer):
         self._turn_to_sound_source()
         conv_id = self._get_or_create_conversation_id()
         self._pipeline_active = True
+
+        # Home Assistant second verification: start the run at once with the
+        # audio before the detection, without wake sound and without ducking.
+        # The wake word is ducked/accepted on WAKE_WORD_END and rejected on
+        # WAKE_WORD_REJECTED.
+        if is_wake_word_audio_requested(self._voice_subscription_flags) and score is not None:
+            audio = take_wake_word_audio(self._wake_word_audio_buffer, wake_word.id)
+            if audio:
+                detection = WakeWordDetection(
+                    wake_word_id=wake_word.id, score=score, threshold=cutoff or 0.0
+                )
+                self._begin_verified_conversation(wake_word_phrase, detection, audio, conv_id)
+                return
+
         self.duck()
         if self.state.preferences.listen_during_wake_sound:
             logger = _LOGGER
@@ -340,6 +409,65 @@ class VoiceSatelliteProtocol(APIServer):
         else:
             self._queue_voice_request_after_wakeup(wake_word_phrase=wake_word_phrase, conversation_id=conv_id)
             self._play_wakeup_sound()
+
+    def _begin_verified_conversation(
+        self, wake_word_phrase: str, detection: WakeWordDetection, audio: bytes, conversation_id: str | None
+    ) -> None:
+        """Start a run whose wake word Home Assistant verifies.
+
+        No wake sound and no ducking until Home Assistant accepts the wake
+        word. Live audio streams right behind the buffered audio, and the run
+        is aborted if no verdict arrives in time.
+        """
+        _LOGGER.debug(
+            "Sending verification start request (phrase '%s', probability %.3f, threshold %.3f)",
+            wake_word_phrase,
+            detection.score,
+            detection.threshold,
+        )
+        self.send_messages(
+            [
+                build_verification_start_request(wake_word_phrase, detection, audio, conversation_id),
+                *build_verification_audio_messages(audio),
+            ]
+        )
+        self._run_requested = True
+        self._is_streaming_audio = True
+        self._reachy_on_listening()
+
+        timer = threading.Timer(VERIFICATION_TIMEOUT_SECONDS, self._on_verdict_timeout)
+        timer.daemon = True
+        self._verdict_timer = timer
+        timer.start()
+
+    def _cancel_verdict(self, reason: str) -> bool:
+        """Stop waiting for Home Assistant's verdict; True if one was pending."""
+        timer, self._verdict_timer = self._verdict_timer, None
+        if timer is None:
+            return False
+        timer.cancel()
+        _LOGGER.debug("Wake word verification ended: %s", reason)
+        return True
+
+    def _on_verdict_timeout(self) -> None:
+        """Abort the run when Home Assistant neither accepts nor rejects in time."""
+        self._verdict_timer = None
+        _LOGGER.warning(
+            "Home Assistant neither accepted nor rejected the wake word within %.1f s (%s)",
+            VERIFICATION_TIMEOUT_SECONDS,
+            VERIFICATION_TIMEOUT_CODE,
+        )
+        self._abort_run()
+        self._pipeline_active = False
+        self._reachy_on_idle()
+
+    def _abort_run(self) -> None:
+        """Stop streaming and abort the open run in Home Assistant."""
+        _LOGGER.debug("Aborting the run in Home Assistant (streaming audio: %s)", self._is_streaming_audio)
+        self._is_streaming_audio = False
+        self._run_requested = False
+        self._run_aborted = True
+        self.send_messages([VoiceAssistantRequest(start=False)])
 
     def _queue_voice_request_after_wakeup(
         self, *, wake_word_phrase: str | None = None, conversation_id: str | None = None
@@ -419,6 +547,12 @@ class VoiceSatelliteProtocol(APIServer):
         self._timer_finished = False
         self._timer_ring_start = None
         self._set_stop_word_active(False)
+        # Reset wake word verification state
+        self._cancel_verdict("disconnected")
+        self._wake_word_audio_buffer = ()
+        self._voice_subscription_flags = None
+        self._run_aborted = False
+        self._run_requested = False
 
         # Deregister this connection.
         if self in self.state.connections:
@@ -501,6 +635,11 @@ class VoiceSatelliteProtocol(APIServer):
         self._tts_played = True
         self._continue_conversation = False
         self._is_streaming_audio = False
+        # Reset wake word verification state
+        self._cancel_verdict("suspended")
+        self._wake_word_audio_buffer = ()
+        self._run_aborted = False
+        self._run_requested = False
 
         _LOGGER.info("VoiceSatellite suspended")
 

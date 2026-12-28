@@ -745,6 +745,10 @@ class VoiceAssistantService(ServiceLifecycleMixin):
             ctx: Audio processing context
             audio_chunk: PCM audio bytes
         """
+        # Keep the chunk as pre-wake-word audio for Home Assistant second
+        # verification; the satellite decides whether buffering is active.
+        self._state.satellite.buffer_wake_word_audio(audio_chunk)
+
         # Stream audio to Home Assistant only after wake (privacy: no pre-wake upload)
         if self._state.satellite.is_streaming_audio:
             self._state.satellite.handle_audio(audio_chunk)
@@ -786,24 +790,32 @@ class VoiceAssistantService(ServiceLifecycleMixin):
 
         for wake_word in ctx.wake_words:
             activated = False
+            score: float | None = None
+            cutoff = 0.0
 
             if isinstance(wake_word, MicroWakeWord):
                 # Probability comparison so the HA sensitivity slider takes
                 # effect live (the model's built-in cutoff ignores it). The
                 # slider offsets the model's own tuned cutoff around its
                 # factory value, so 0.5 = stock behaviour.
-                threshold = self._sensitivity_cutoff(
+                cutoff = self._sensitivity_cutoff(
                     wake_word, self._state.preferences.wake_word_sensitivity
                 )
                 for micro_input in ctx.micro_inputs:
                     prob = wake_word.process_streaming_prob(micro_input)
-                    if prob is not None and prob > threshold:
+                    if prob is None:
+                        continue
+                    if score is None or prob > score:
+                        score = prob
+                    if prob > cutoff:
                         activated = True
             elif isinstance(wake_word, OpenWakeWord):
-                sensitivity = 1.0 - self._state.preferences.wake_word_sensitivity
+                cutoff = 1.0 - self._state.preferences.wake_word_sensitivity
                 for oww_input in ctx.oww_inputs:
                     for prob in wake_word.process_streaming(oww_input):
-                        if prob > sensitivity:
+                        if score is None or prob > score:
+                            score = prob
+                        if prob > cutoff:
                             activated = True
 
             if activated:
@@ -811,7 +823,7 @@ class VoiceAssistantService(ServiceLifecycleMixin):
                 now = time.monotonic()
                 if (ctx.last_active is None) or ((now - ctx.last_active) > self._state.refractory_seconds):
                     _LOGGER.info("Wake word detected: %s", wake_word.id)
-                    self._state.satellite.wakeup(wake_word)
+                    self._state.satellite.wakeup(wake_word, score=score, cutoff=cutoff)
                     # Face tracking will handle looking at user automatically
                     self._motion.on_wakeup()
                     ctx.last_active = now

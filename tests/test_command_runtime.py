@@ -39,12 +39,16 @@ class VoicePipelineStopTests(unittest.TestCase):
             _timer_ring_start=123.0,
             _tts_url="http://example.test/tts",
             _tts_played=False,
+            _run_requested=False,
             state=state,
         )
         protocol._set_stop_word_active_calls = []
         protocol._tts_finished_calls = 0
+        protocol._abort_run_calls = 0
         protocol._set_stop_word_active = lambda active: protocol._set_stop_word_active_calls.append(active)
         protocol._tts_finished = lambda: setattr(protocol, "_tts_finished_calls", protocol._tts_finished_calls + 1)
+        protocol._cancel_verdict = lambda reason: False
+        protocol._abort_run = lambda: setattr(protocol, "_abort_run_calls", protocol._abort_run_calls + 1)
         protocol.unduck = lambda: None
         return protocol
 

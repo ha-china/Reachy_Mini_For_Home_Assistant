@@ -42,6 +42,7 @@ Home Assistant will auto-discover Reachy Mini via mDNS.
 - **Wake Word Detection**: Say "Okay Nabu" to activate (local processing)
 - **Stop Word**: Say "Stop" to end conversation
 - **Continuous Conversation Mode**: Keep talking without repeating wake word
+- **Wake Word Second Verification**: When Home Assistant requests it (Voice support app), the audio before the wake word is sent to Home Assistant to double-check the detection. False alarms end quietly without a sound or a conversation
 - **STT/TTS**: Uses Home Assistant's configured speech engines
 
 **Supported Wake Words:**
@@ -235,7 +236,7 @@ Camera Port:   8081 (MJPEG)
 
 ---
 
-*Reachy Mini Voice Assistant v1.0.8*
+*Reachy Mini Voice Assistant v1.0.9*
 
 ### Sendspin Headless Pairing
 

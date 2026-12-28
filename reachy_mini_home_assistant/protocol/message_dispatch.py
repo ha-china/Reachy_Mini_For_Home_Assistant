@@ -19,6 +19,7 @@ from aioesphomeapi.api_pb2 import (  # type: ignore[attr-defined]
     SelectCommandRequest,
     SubscribeHomeAssistantStatesRequest,
     SubscribeStatesRequest,
+    SubscribeVoiceAssistantRequest,
     SwitchCommandRequest,
     VoiceAssistantAnnounceRequest,
     VoiceAssistantConfigurationRequest,
@@ -66,6 +67,10 @@ def handle_message(protocol: VoiceSatelliteProtocol, msg: message.Message) -> It
         handle_timer_event(protocol, VoiceAssistantTimerEventType(msg.event_type), msg)
         return []
 
+    if isinstance(msg, SubscribeVoiceAssistantRequest):
+        protocol._on_voice_subscription(msg.subscribe, msg.flags)
+        return []
+
     if isinstance(msg, HomeAssistantStateResponse):
         handle_ha_state_change(protocol, msg)
         return []
@@ -88,6 +93,7 @@ def handle_message(protocol: VoiceSatelliteProtocol, msg: message.Message) -> It
                     | VoiceAssistantFeature.ANNOUNCE
                     | VoiceAssistantFeature.START_CONVERSATION
                     | VoiceAssistantFeature.TIMERS
+                    | VoiceAssistantFeature.WAKE_WORD_AUDIO
                 ),
             )
         ]

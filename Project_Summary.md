@@ -8,7 +8,7 @@ Current package:
 - `reachy_mini_home_assistant`
 
 Current version:
-- `1.0.8`
+- `1.0.9`
 
 ## Local Reference Directories (DO NOT modify any files in reference directories)
 
@@ -36,7 +36,7 @@ Current version:
 
 ## Technical Architecture
 
-### Current Runtime Architecture (v1.0.8)
+### Current Runtime Architecture (v1.0.9)
 
 The current system is built around one main runtime service with motion, vision, audio, and Home Assistant entity subsystems.
 
@@ -265,6 +265,22 @@ Current interruption paths:
 - Home Assistant disconnection
 - mute-driven voice suspension
 
+### Wake Word Second Verification (WAKE_WORD_AUDIO)
+
+When Home Assistant subscribes with the `WAKE_WORD_AUDIO` flag, the app runs the
+second-verification flow (following the ESPHome firmware and the Voice PE):
+
+- the app keeps the last 1.5 s of microphone audio (`protocol/wake_word_audio.py`)
+- on a detection it starts the run immediately with that audio, the detection
+  score and cutoff, without wake sound and without ducking
+- Home Assistant accepts (`WAKE_WORD_END`, ducking starts) or rejects
+  (`WAKE_WORD_REJECTED`, the run ends quietly and the app goes idle)
+- without a verdict within 2 s the run is aborted and the app goes idle
+- while verification is not requested (or the buffer is empty) a detection
+  starts the normal wake-sound flow
+- all start requests carry explicit `audio_settings` (no noise suppression,
+  no auto gain, volume 1.0) so Home Assistant does not mute the stream
+
 ### System Boundaries
 
 The current system boundary is:
@@ -388,6 +404,7 @@ Protocol layer:
 - `protocol/session_flow.py` - conversation lifecycle helpers
 - `protocol/voice_pipeline.py` - voice event, TTS, stop, ducking flow
 - `protocol/wakeword_assets.py` - wake word asset loading helpers
+- `protocol/wake_word_audio.py` - wake word second verification helpers (pre-wake audio buffer, start request, audio messages)
 - `protocol/zeroconf.py` - mDNS discovery
 
 Motion layer:
@@ -814,32 +831,38 @@ Current coverage is focused on animation config, command runtime behavior, gestu
 
 ## Dependency Baseline
 
-Current important runtime dependencies (from `pyproject.toml`):
+All runtime dependencies are pinned to exact, locally verified versions (from `pyproject.toml`):
 
 ```toml
-reachy-mini>=1.9.0
-soundfile>=0.13.0
-numpy>=2.2.5,<3.0.0
-opencv-python>=4.12.0.88
-pymicro-wakeword>=2.0.0,<3.0.0
-pyopen-wakeword>=1.0.0,<2.0.0
-aioesphomeapi>=43.10.1
-zeroconf>=0.131,<1
-websockets>=12,<16
-aiohttp>=3.9.0
-scipy>=1.15.3,<2.0.0
-aiosendspin>=6.0,<7.0
-onnxruntime>=1.18.0
-pillow>=10.0,<12.0
-pydantic>=2.0,<=2.12.5
-requests>=2.33.0
+reachy-mini==1.16.0
+soundfile==0.13.1
+numpy==2.2.6
+opencv-python==4.12.0.88
+pymicro-wakeword==2.5.0
+pyopen-wakeword==1.1.0
+aioesphomeapi==46.35.1
+zeroconf==0.153.0
+aiohttp==3.14.1
+scipy==1.16.3
+aiosendspin==14.0.2
+soxr==1.1.0
+onnxruntime==1.27.0
+pillow==13.0.0
+pydantic==2.13.4
+requests==2.34.2
 ```
+
+Notes:
+
+- `aioesphomeapi==46.35.1` carries `VoiceAssistantFeature.WAKE_WORD_AUDIO` (needs >= 46.26) used by wake word second verification
+- `aiosendspin==14.0.2` is the latest stable line; the client API surface used by the app was verified against it
+- `websockets` is no longer a direct dependency (it comes in transitively via `reachy-mini`)
 
 ## Current State Notes
 
 Recent project direction reflected by the current codebase:
 
-- The app is aligned with current Reachy Mini SDK media behavior (baseline `reachy-mini>=1.9.0`, tested against the v1.10.x release line)
+- The app is aligned with current Reachy Mini SDK media behavior (pinned `reachy-mini==1.16.0`; the public API surface used by the app was audited against the v1.16.0 release)
 - Legacy compatibility paths have been removed; SDK overlap is delegated to the SDK (daemon-side YuNet face tracker and head wobbler)
 - TTS and Sendspin playback paths are separated for clearer runtime behavior
 - Camera streaming is viewer-aware to reduce unnecessary CPU usage
@@ -851,6 +874,7 @@ Recent version milestones relevant to the current state:
 - `1.0.6` aligned the dependency baseline with newer SDK releases and improved camera snapshot/runtime handling
 - `1.0.7` split local TTS playback from Sendspin-capable music playback and tightened shared audio runtime behavior
 - `1.0.8` resolved the STT silence bug (`_is_streaming_audio` on RUN_START, `listen_during_wake_sound`), migrated to the `aiosendspin` 6.x API, replaced private SDK client access with the daemon REST API, and moved face tracking / speech sway fully onto SDK daemon-side APIs (YuNet tracker and head wobbler)
+- `1.0.9` refreshed all upstream references (SDK audited against v1.16.0), pinned all dependencies to exact verified versions, added wake word second verification (`WAKE_WORD_AUDIO`), and bundled/seeded the YuNet face tracker model so no runtime download is needed
 
 ## Notes For Future Updates
 

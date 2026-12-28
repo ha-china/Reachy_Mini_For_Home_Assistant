@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from aioesphomeapi.api_pb2 import VoiceAssistantAnnounceFinished, VoiceAssistantRequest  # type: ignore[attr-defined]
 
 from ..core.config import Config
+from .wake_word_audio import pipeline_audio_settings
 
 if TYPE_CHECKING:
     from .satellite import VoiceSatelliteProtocol
@@ -44,12 +45,13 @@ def start_audio_streaming(
 ) -> None:
     """Start audio streaming immediately, without waiting for wakeup sound to finish."""
     logger.debug("Starting audio streaming for: %s", wake_word_phrase)
-    request = VoiceAssistantRequest(start=True)
+    request = VoiceAssistantRequest(start=True, audio_settings=pipeline_audio_settings())
     if wake_word_phrase:
         request.wake_word_phrase = wake_word_phrase
     if conversation_id:
         request.conversation_id = conversation_id
     protocol.send_messages([request])
+    protocol._run_requested = True
     protocol._is_streaming_audio = True
 
 
@@ -61,13 +63,14 @@ def on_wakeup_sound_finished(protocol: VoiceSatelliteProtocol) -> None:
     wake_word_phrase, conversation_id = protocol._pending_voice_request
     protocol._pending_voice_request = None
 
-    request = VoiceAssistantRequest(start=True)
+    request = VoiceAssistantRequest(start=True, audio_settings=pipeline_audio_settings())
     if wake_word_phrase:
         request.wake_word_phrase = wake_word_phrase
     if conversation_id:
         request.conversation_id = conversation_id
 
     protocol.send_messages([request])
+    protocol._run_requested = True
     protocol._is_streaming_audio = True
 
 

@@ -42,6 +42,7 @@ Home Assistant 会通过 mDNS 自动发现 Reachy Mini。
 - **唤醒词检测**：说 "Okay Nabu" 激活（本地处理）
 - **停止词**：说 "Stop" 结束对话
 - **连续对话模式**：无需重复唤醒词即可持续对话
+- **唤醒词二次验证**：当 Home Assistant 请求时（Voice support 应用），唤醒词检出前的音频会发送给 HA 做二次确认；误报会静默结束，不播放声音也不进入对话
 - **语音识别/合成**：使用 Home Assistant 配置的语音引擎
 
 **支持的唤醒词：**
@@ -235,7 +236,7 @@ ESPHome 端口： 6053
 
 ---
 
-*Reachy Mini 语音助手 v1.0.8*
+*Reachy Mini 语音助手 v1.0.9*
 
 ### Sendspin 无屏配对
 

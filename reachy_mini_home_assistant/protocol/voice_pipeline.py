@@ -24,6 +24,15 @@ def handle_voice_event(
 ) -> None:
     _LOGGER.debug("Voice event: type=%s, data=%s", event_type.name, data)
 
+    # After an abort (stop word, reject, timeout) the remaining events of the
+    # run are ignored until its RUN_END or the next RUN_START.
+    if getattr(protocol, "_run_aborted", False) and event_type != VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START:
+        _LOGGER.debug("Ignoring voice event %s of the aborted run", event_type.name)
+        if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END:
+            protocol._run_aborted = False
+            protocol._run_requested = False
+        return
+
     if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START:
         protocol._pipeline_active = True
         protocol._is_streaming_audio = True
@@ -31,6 +40,25 @@ def handle_voice_event(
         protocol._tts_played = False
         protocol._continue_conversation = False
         protocol._reachy_on_listening()
+        return
+
+    if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_WAKE_WORD_END:
+        # Home Assistant accepted the wake word: stop waiting for the verdict
+        # and start ducking now (a verified run starts without ducking).
+        if protocol._cancel_verdict("accepted"):
+            protocol.duck()
+        return
+
+    if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_WAKE_WORD_REJECTED:
+        if not protocol._cancel_verdict("rejected"):
+            _LOGGER.debug("Ignoring wake word rejection, no verdict was pending")
+            return
+        # Home Assistant ends the run itself; stop streaming and go idle quietly.
+        protocol._is_streaming_audio = False
+        protocol._run_requested = False
+        protocol._run_aborted = True
+        protocol._pipeline_active = False
+        protocol._reachy_on_idle()
         return
 
     if event_type in (
@@ -50,6 +78,7 @@ def handle_voice_event(
 
     if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_ERROR:
         _LOGGER.warning("Voice pipeline error: %s", data)
+        protocol._cancel_verdict("error")
         protocol._pipeline_active = False
         protocol._is_streaming_audio = False
         protocol._tts_played = False
@@ -80,6 +109,9 @@ def handle_voice_event(
 
     if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END:
         protocol._is_streaming_audio = False
+        protocol._run_requested = False
+        protocol._run_aborted = False
+        protocol._cancel_verdict("run ended")
         if not protocol._tts_played:
             protocol._pipeline_active = False
             protocol._tts_finished()
@@ -103,6 +135,11 @@ def handle_timer_event(
 
 
 def stop(protocol: VoiceSatelliteProtocol) -> None:
+    # A verified run that Home Assistant has not answered yet is aborted there.
+    protocol._cancel_verdict("stopped")
+    if getattr(protocol, "_run_requested", False) and protocol._pipeline_active:
+        protocol._abort_run()
+
     protocol._pipeline_active = False
     protocol._is_streaming_audio = False
     protocol._continue_conversation = False
