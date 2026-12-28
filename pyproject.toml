@@ -8,7 +8,7 @@ version = "1.0.9"
 description = "Deep integration of Reachy Mini robot with Home Assistant"
 readme = "README.md"
 requires-python = ">=3.12"
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
 dependencies = [
     # Reachy Mini SDK with gstreamer support (for camera streaming)
     # Pinned to the latest stable release verified against this app
