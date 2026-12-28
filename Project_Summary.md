@@ -842,7 +842,7 @@ pymicro-wakeword==2.5.0
 pyopen-wakeword==1.1.0
 aioesphomeapi==46.35.1
 zeroconf==0.153.0
-aiohttp==3.14.1
+aiohttp==3.14.5
 scipy==1.16.3
 aiosendspin==14.0.2
 soxr==1.1.0
