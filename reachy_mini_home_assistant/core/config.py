@@ -88,9 +88,10 @@ class HomeAssistantConfig:
 
     url: str = ""
     token: str = ""
-    # Name of the HA TTS platform used by /api/tts_get_url, e.g.
-    # google_translate, cloud, microsoft, piper, edge_tts...
-    tts_platform: str = "google_translate"
+    # Name of the HA TTS platform used by /api/tts_get_url (google_translate,
+    # cloud, piper, ...). Empty means auto-detect from HA's configured TTS
+    # entities, so whatever TTS Home Assistant has set up is used as-is.
+    tts_platform: str = ""
 
 
 @dataclass

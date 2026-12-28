@@ -251,12 +251,12 @@ Flow: enable **Sendspin Pairing Window** -> start pairing from the HA Sendspin s
 
 #### Pairing Code Speech
 
-The robot also **speaks** the pairing code, automatically in the language Home Assistant is configured in. The speech is synthesized on demand through HA's TTS REST API (`/api/tts_get_url`) - no bundled audio files. Provide HA REST access via config or environment variables:
+The robot also **speaks** the pairing code, automatically in the language Home Assistant is configured in. The speech is synthesized on demand through HA's TTS REST API (`/api/tts_get_url`), using whatever TTS integration Home Assistant already has configured - no bundled audio files and no duplicated TTS setup. Provide HA REST access via config or environment variables:
 
 | Environment variable | Description | Default |
 |----------------------|-------------|---------|
 | `REACHY_HA_URL` | Home Assistant base URL (e.g. `http://192.168.1.100:8123`) | empty (not spoken) |
 | `REACHY_HA_TOKEN` | HA long-lived access token (Profile -> Security -> Create token) | empty |
-| `REACHY_HA_TTS_PLATFORM` | TTS platform name (`google_translate`, `cloud`, `piper`, ...) | `google_translate` |
+| `REACHY_HA_TTS_PLATFORM` | TTS platform name, only needed to override when several TTS integrations exist | empty (auto-detected from HA's configured TTS) |
 
 Without configuration the code is still shown in the entity and the log - it is just not spoken.

@@ -85,7 +85,7 @@ class PairingSpeakerTests(unittest.TestCase):
         from reachy_mini_home_assistant.core.config import Config
 
         original = (Config.home_assistant.url, Config.home_assistant.token, Config.home_assistant.tts_platform)
-        requests_posts = []
+        requests_calls = []
 
         try:
             Config.home_assistant.url = "http://ha.test:8123"
@@ -95,7 +95,7 @@ class PairingSpeakerTests(unittest.TestCase):
             import reachy_mini_home_assistant.audio.pairing_speech as ps
 
             def fake_post(url, json=None, headers=None, timeout=None):
-                requests_posts.append({"url": url, "json": json, "headers": headers})
+                requests_calls.append({"url": url, "json": json, "headers": headers})
                 return types.SimpleNamespace(
                     raise_for_status=lambda: None, json=lambda: {"url": "http://ha.test:8123/api/tts_proxy/x.mp3"}
                 )
@@ -109,14 +109,94 @@ class PairingSpeakerTests(unittest.TestCase):
             finally:
                 ps.requests.post = real_post
 
-            self.assertEqual(len(requests_posts), 1)
-            call = requests_posts[0]
+            self.assertEqual(len(requests_calls), 1)
+            call = requests_calls[0]
             self.assertEqual(call["url"], "http://ha.test:8123/api/tts_get_url")
             self.assertEqual(call["headers"]["Authorization"], "Bearer secret-token")
             self.assertEqual(call["json"]["platform"], "google_translate")
             self.assertEqual(call["json"]["message"], "配对码是 6 5 4 3 2 1")
             self.assertEqual(call["json"]["options"]["language"], "zh-cn")
             self.assertEqual(player.play_logs, ["http://ha.test:8123/api/tts_proxy/x.mp3"])
+        finally:
+            Config.home_assistant.url, Config.home_assistant.token, Config.home_assistant.tts_platform = original
+
+    def test_platform_autodetected_from_ha_entities(self):
+        from reachy_mini_home_assistant.core.config import Config
+
+        original = (Config.home_assistant.url, Config.home_assistant.token, Config.home_assistant.tts_platform)
+        try:
+            Config.home_assistant.url = "http://ha.test:8123"
+            Config.home_assistant.token = "secret-token"
+            Config.home_assistant.tts_platform = ""
+
+            import reachy_mini_home_assistant.audio.pairing_speech as ps
+
+            def fake_get(url, headers=None, timeout=None):
+                return types.SimpleNamespace(
+                    raise_for_status=lambda: None,
+                    json=lambda: [
+                        {"entity_id": "tts.piper", "state": "unavailable"},
+                        {"entity_id": "tts.google_translate", "state": "idle"},
+                    ],
+                )
+
+            posts = []
+
+            def fake_post(url, json=None, headers=None, timeout=None):
+                posts.append(json)
+                return types.SimpleNamespace(
+                    raise_for_status=lambda: None, json=lambda: {"url": "http://ha.test:8123/api/tts_proxy/x.mp3"}
+                )
+
+            real_post, real_get = ps.requests.post, ps.requests.get
+            ps.requests.post, ps.requests.get = fake_post, fake_get
+            try:
+                player = _make_player()
+                speaker = PairingSpeaker(player)
+                asyncio.run(speaker("123456", languages=("en",)))
+            finally:
+                ps.requests.post, ps.requests.get = real_post, real_get
+
+            # Skips the unavailable entity and uses the usable one.
+            self.assertEqual(posts[0]["platform"], "google_translate")
+            self.assertEqual(player.play_logs, ["http://ha.test:8123/api/tts_proxy/x.mp3"])
+        finally:
+            Config.home_assistant.url, Config.home_assistant.token, Config.home_assistant.tts_platform = original
+
+    def test_language_retry_falls_back_to_default_language(self):
+        from reachy_mini_home_assistant.core.config import Config
+
+        original = (Config.home_assistant.url, Config.home_assistant.token, Config.home_assistant.tts_platform)
+        try:
+            Config.home_assistant.url = "http://ha.test:8123"
+            Config.home_assistant.token = "secret-token"
+            Config.home_assistant.tts_platform = "piper"
+
+            import reachy_mini_home_assistant.audio.pairing_speech as ps
+
+            posts = []
+
+            def fake_post(url, json=None, headers=None, timeout=None):
+                posts.append({**json, "options": dict(json["options"])})
+                if json["options"].get("language"):
+                    raise OSError("language not supported")
+                return types.SimpleNamespace(
+                    raise_for_status=lambda: None, json=lambda: {"url": "http://ha.test:8123/api/tts_proxy/y.mp3"}
+                )
+
+            real_post = ps.requests.post
+            ps.requests.post = fake_post
+            try:
+                player = _make_player()
+                speaker = PairingSpeaker(player)
+                asyncio.run(speaker("123456", languages=("zh-CN",)))
+            finally:
+                ps.requests.post = real_post
+
+            self.assertEqual(len(posts), 2)
+            self.assertEqual(posts[0]["options"]["language"], "zh-cn")
+            self.assertEqual(posts[1]["options"], {})
+            self.assertEqual(player.play_logs, ["http://ha.test:8123/api/tts_proxy/y.mp3"])
         finally:
             Config.home_assistant.url, Config.home_assistant.token, Config.home_assistant.tts_platform = original
 

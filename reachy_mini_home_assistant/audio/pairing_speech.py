@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import TYPE_CHECKING
 
 import requests
@@ -92,11 +93,21 @@ def build_pairing_message(code: str, language: str) -> str:
 
 
 class PairingSpeaker:
-    """Speaks the dynamic pairing code through Home Assistant TTS."""
+    """Speaks the dynamic pairing code through Home Assistant TTS.
+
+    The TTS platform follows whatever Home Assistant has configured: the HA
+    TTS entities are auto-detected via the REST API, so no platform has to be
+    set up in this app. ``REACHY_HA_TTS_PLATFORM`` only overrides the choice
+    when several TTS integrations are installed.
+    """
+
+    _STATE_CACHE_TTL_S = 300.0
 
     def __init__(self, player) -> None:
         # player: AudioPlayer (its play()/stop() handle URLs and playlists).
         self._player = player
+        self._detected_platform: str | None = None
+        self._detected_at = 0.0
 
     async def __call__(self, pairing_code: str | None, *, languages: tuple[str, ...]) -> None:
         """Sendspin ``PairingCodeSpeaker`` protocol callback."""
@@ -121,26 +132,58 @@ class PairingSpeaker:
             )
             return None
 
-        payload = {
-            "platform": cfg.tts_platform,
-            "message": message,
-            "cache": True,
-            "options": {"language": language},
-        }
-        headers = {"Authorization": f"Bearer {cfg.token}"}
-        url = f"{cfg.url}/api/tts_get_url"
-        try:
-            response = requests.post(url, json=payload, headers=headers, timeout=_TTS_TIMEOUT_S)
-            response.raise_for_status()
-            tts_url = response.json().get("url")
-        except Exception as exc:
-            _LOGGER.warning("Home Assistant TTS request failed; pairing code not spoken: %s", exc)
+        platform = cfg.tts_platform or self._detect_tts_platform()
+        if not platform:
+            _LOGGER.warning("No TTS platform found in Home Assistant; pairing code not spoken")
             return None
 
-        if not tts_url:
-            _LOGGER.warning("Home Assistant TTS returned no URL (platform '%s')", cfg.tts_platform)
+        headers = {"Authorization": f"Bearer {cfg.token}"}
+        payload = {"platform": platform, "message": message, "cache": True, "options": {"language": language}}
+        try:
+            return self._post_tts_get_url(headers, payload)
+        except Exception:
+            # The platform may not support the HA language: retry with the
+            # platform's default language before giving up.
+            payload["options"].pop("language", None)
+            try:
+                return self._post_tts_get_url(headers, payload)
+            except Exception as exc:
+                _LOGGER.warning("Home Assistant TTS request failed; pairing code not spoken: %s", exc)
+                return None
+
+    def _post_tts_get_url(self, headers: dict, payload: dict) -> str | None:
+        cfg = Config.home_assistant
+        url = f"{cfg.url}/api/tts_get_url"
+        response = requests.post(url, json=payload, headers=headers, timeout=_TTS_TIMEOUT_S)
+        response.raise_for_status()
+        return response.json().get("url") or None
+
+    def _detect_tts_platform(self) -> str | None:
+        """Find the platform of Home Assistant's first usable TTS entity."""
+        if self._detected_platform and (time.monotonic() - self._detected_at) < self._STATE_CACHE_TTL_S:
+            return self._detected_platform
+
+        cfg = Config.home_assistant
+        headers = {"Authorization": f"Bearer {cfg.token}"}
+        try:
+            response = requests.get(f"{cfg.url}/api/states", headers=headers, timeout=_TTS_TIMEOUT_S)
+            response.raise_for_status()
+            states = response.json()
+        except Exception as exc:
+            _LOGGER.warning("Could not list Home Assistant entities to find the TTS platform: %s", exc)
             return None
-        return tts_url
+
+        tts_entities = [state for state in states if str(state.get("entity_id", "")).startswith("tts.")]
+        usable = [state for state in tts_entities if state.get("state") not in ("unavailable", "unknown")]
+        picked = (usable or tts_entities or [None])[0]
+        if picked is None:
+            return None
+
+        platform = str(picked["entity_id"]).split(".", 1)[1]
+        self._detected_platform = platform
+        self._detected_at = time.monotonic()
+        _LOGGER.debug("Using Home Assistant TTS platform '%s' for pairing speech", platform)
+        return platform
 
 
 def make_pairing_speaker(player) -> Callable[[str | None, tuple[str, ...]], Awaitable[None]]:
