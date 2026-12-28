@@ -6,7 +6,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
-
 import numpy as np
 
 from .audio_player_shared import (
@@ -17,8 +16,11 @@ from .audio_player_shared import (
     SENDSPIN_SCHEDULE_AHEAD_LIMIT_US,
     AudioResampler,
 )
+from .pairing_speech import PairingSpeaker
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable  # noqa: F401
+
     from aiosendspin.models.core import ServerStatePayload, StreamStartMessage
 
 # Persisted pairing records so the robot does not need re-pairing after restart
@@ -336,8 +338,12 @@ class AudioPlayerSendspinMixin:
         _LOGGER.info("Sendspin pairing window opened (5 minutes)")
         return True
 
-    async def _publish_sendspin_pairing_code(self, code: str | None) -> None:
-        """Out-channel for the SDK's derived dynamic pairing code."""
+    async def _publish_sendspin_pairing_code(self, code: str | None, *, grouped: str | None = None) -> None:
+        """Out-channel for the SDK's derived dynamic pairing code.
+
+        The 14.x ``PairingCodeDisplay`` protocol passes the code plus its
+        grouped presentation form (``123-456``); we publish the raw code.
+        """
         if self._sendspin_pairing_code == code:
             return
         self._sendspin_pairing_code = code
@@ -355,6 +361,13 @@ class AudioPlayerSendspinMixin:
     @property
     def sendspin_pairing_code(self) -> str | None:
         return self._sendspin_pairing_code
+
+    def _speak_sendspin_pairing_code(self, pairing_code: str | None, *, languages: tuple[str, ...]) -> Awaitable[None]:
+        """Speak the pairing code in Home Assistant's language via HA TTS."""
+        speaker = getattr(self, "_sendspin_pairing_speaker", None)
+        if speaker is None:
+            speaker = self._sendspin_pairing_speaker = PairingSpeaker(self)
+        return speaker(pairing_code, languages=languages)
 
     @property
     def sendspin_pairing_window_open(self) -> bool:
@@ -381,11 +394,14 @@ class AudioPlayerSendspinMixin:
             roles=[Roles.PLAYER, Roles.METADATA],
             pairing_store=store,
             # Headless pairing: surface the derived dynamic pairing code through
-            # the HA entity/log out-channel so the operator can confirm it.
-            # 9.x names this wiring pin_display; the newer SDK renames it to
-            # pairing_code_display.
+            # the HA entity/log out-channel, and speak it in the language Home
+            # Assistant reports via its TTS REST API (no screen on the robot).
+            # The 14.x PairingCodeDisplay protocol receives (code, grouped=...).
             pairing_support=(
-                PairingSupport(pin_display=self._publish_sendspin_pairing_code)
+                PairingSupport(
+                    pairing_code_display=self._publish_sendspin_pairing_code,
+                    pairing_code_speaker=self._speak_sendspin_pairing_code,
+                )
                 if PairingSupport is not None
                 else None
             ),
@@ -412,9 +428,9 @@ class AudioPlayerSendspinMixin:
         def _is_current() -> bool:
             return self._sendspin_client is client
 
-        def _handle_audio_chunk(ts: int, audio_data: bytes, fmt: AudioFormat) -> None:
+        def _handle_audio_chunk(ts: int, audio_data: bytes, fmt: AudioFormat, send_ahead_us: int) -> None:
             if _is_current():
-                self._on_sendspin_audio_chunk(client, ts, audio_data, fmt)
+                self._on_sendspin_audio_chunk(client, ts, audio_data, fmt, send_ahead_us)
 
         def _handle_stream_start(message: StreamStartMessage) -> None:
             if _is_current():
@@ -424,9 +440,10 @@ class AudioPlayerSendspinMixin:
             if _is_current():
                 self._on_sendspin_stream_end(client, roles)
 
-        def _handle_stream_clear(roles: list[str] | None) -> None:
+        def _handle_stream_clear(message) -> None:
             if _is_current():
-                self._on_sendspin_stream_clear(client, roles)
+                # 14.x hands the listener a StreamClearMessage; extract roles.
+                self._on_sendspin_stream_clear(client, message.payload.roles)
 
         def _handle_disconnect() -> None:
             if _is_current():
@@ -629,7 +646,12 @@ class AudioPlayerSendspinMixin:
                 _LOGGER.exception("Error in sendspin metadata callback")
 
     def _on_sendspin_audio_chunk(
-        self, client: SendspinClient, server_timestamp_us: int, audio_data: bytes, fmt: AudioFormat
+        self,
+        client: SendspinClient,
+        server_timestamp_us: int,
+        audio_data: bytes,
+        fmt: AudioFormat,
+        send_ahead_us: int = 0,
     ) -> None:
         if self._sendspin_client is not client or self._sendspin_paused or self.reachy_mini is None:
             return

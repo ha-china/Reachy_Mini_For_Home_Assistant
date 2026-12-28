@@ -194,6 +194,7 @@ Current audio module split:
 - `audio_player_stream_pcm.py` handles streamed PCM playback
 - `audio_player_stream_decoded.py` handles decoded streamed audio playback
 - `audio_player_sendspin.py` handles Sendspin integration
+- `audio/pairing_speech.py` speaks the Sendspin pairing code in the server's language via the HA TTS REST API (`/api/tts_get_url`, configured by `REACHY_HA_URL` / `REACHY_HA_TOKEN` / `REACHY_HA_TTS_PLATFORM`)
 - `audio_player_shared.py` holds shared constants and helpers
 
 ### Entity And Control Architecture
@@ -577,6 +578,7 @@ Vision and tracking:
 Audio enhancements:
 - Local speech playback path
 - Optional Sendspin synchronized audio playback
+- Sendspin headless pairing (persistent identity, pairing code entity, and spoken pairing code in the server's language via HA TTS)
 - Ducking during conversation
 - Speech sway delegated to the SDK daemon-side head wobbler
 

@@ -248,3 +248,15 @@ The robot has no screen, so when the Sendspin server (Home Assistant) starts pai
 | Sendspin Pairing Window | Switch | Opens a 5-minute pairing window (the headless equivalent of a pairing button) |
 
 Flow: enable **Sendspin Pairing Window** -> start pairing from the HA Sendspin server -> read the code from **Sendspin Pairing Code** -> confirm in HA. Pairing persists (identity + records are stored on disk); no re-pairing after restart.
+
+#### Pairing Code Speech
+
+The robot also **speaks** the pairing code, automatically in the language Home Assistant is configured in. The speech is synthesized on demand through HA's TTS REST API (`/api/tts_get_url`) - no bundled audio files. Provide HA REST access via config or environment variables:
+
+| Environment variable | Description | Default |
+|----------------------|-------------|---------|
+| `REACHY_HA_URL` | Home Assistant base URL (e.g. `http://192.168.1.100:8123`) | empty (not spoken) |
+| `REACHY_HA_TOKEN` | HA long-lived access token (Profile -> Security -> Create token) | empty |
+| `REACHY_HA_TTS_PLATFORM` | TTS platform name (`google_translate`, `cloud`, `piper`, ...) | `google_translate` |
+
+Without configuration the code is still shown in the entity and the log - it is just not spoken.

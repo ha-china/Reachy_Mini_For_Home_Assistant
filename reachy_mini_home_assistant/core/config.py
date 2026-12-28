@@ -76,6 +76,24 @@ class ESPHomeConfig:
 
 
 @dataclass
+class HomeAssistantConfig:
+    """REST access to Home Assistant, used for on-demand TTS (pairing speech).
+
+    The ESPHome native API cannot synthesize speech on demand, so the pairing
+    code announcement calls the HA REST API instead. Create a long-lived
+    access token in HA (Profile -> Security) and set it together with the HA
+    base URL. Without it the pairing code is still shown in the HA entity and
+    the app log, it is just not spoken.
+    """
+
+    url: str = ""
+    token: str = ""
+    # Name of the HA TTS platform used by /api/tts_get_url, e.g.
+    # google_translate, cloud, microsoft, piper, edge_tts...
+    tts_platform: str = "google_translate"
+
+
+@dataclass
 class VoiceConfig:
     """Configuration for voice conversation flow."""
 
@@ -212,6 +230,7 @@ class Config:
     # Subsystem configurations
     daemon: DaemonConfig = DaemonConfig()
     esphome: ESPHomeConfig = ESPHomeConfig()
+    home_assistant: HomeAssistantConfig = HomeAssistantConfig()
     voice: VoiceConfig = VoiceConfig()
     camera: CameraConfig = CameraConfig()
     motion: MotionConfig = MotionConfig()
@@ -277,6 +296,13 @@ class Config:
         cls.esphome.port = _env_int("REACHY_ESPHOME_PORT", cls.esphome.port)
         cls.esphome.device_name = os.environ.get("REACHY_ESPHOME_DEVICE_NAME", cls.esphome.device_name)
 
+        # Home Assistant REST access (for on-demand TTS, e.g. pairing speech)
+        cls.home_assistant.url = os.environ.get("REACHY_HA_URL", cls.home_assistant.url).rstrip("/")
+        cls.home_assistant.token = os.environ.get("REACHY_HA_TOKEN", cls.home_assistant.token)
+        cls.home_assistant.tts_platform = os.environ.get(
+            "REACHY_HA_TTS_PLATFORM", cls.home_assistant.tts_platform
+        )
+
         # Voice
         cls.voice.continue_conversation_settle_delay = _env_float(
             "REACHY_VOICE_CONTINUE_CONVERSATION_SETTLE_DELAY", cls.voice.continue_conversation_settle_delay
@@ -330,6 +356,11 @@ class Config:
             for key, value in data["esphome"].items():
                 if hasattr(cls.esphome, key):
                     setattr(cls.esphome, key, value)
+
+        if "home_assistant" in data:
+            for key, value in data["home_assistant"].items():
+                if hasattr(cls.home_assistant, key):
+                    setattr(cls.home_assistant, key, value)
 
         if "voice" in data:
             for key, value in data["voice"].items():

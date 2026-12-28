@@ -248,3 +248,15 @@ ESPHome 端口： 6053
 | Sendspin Pairing Window | 开关 | 打开 5 分钟配对窗口（等同无屏设备的"配对按键"） |
 
 配对流程：打开 **Sendspin Pairing Window** 开关 → 在 HA 的 Sendspin 服务端发起配对 → 从 **Sendspin Pairing Code** 实体读取配对码 → 在 HA 中确认。配对成功后长期生效（身份与配对记录持久化存储），重启无需重新配对。
+
+#### 配对码语音播报
+
+机器人还会用扬声器**播报**配对码，语言自动跟随 Home Assistant 配置的语言。语音通过 HA 的 TTS REST API（`/api/tts_get_url`）按需合成，无需打包音频文件。需要在配置或环境变量中提供 HA REST 访问：
+
+| 环境变量 | 说明 | 默认 |
+|----------|------|------|
+| `REACHY_HA_URL` | Home Assistant 地址（如 `http://192.168.1.100:8123`） | 空（不播报） |
+| `REACHY_HA_TOKEN` | HA 长期访问令牌（HA 用户资料 → 安全 → 创建令牌） | 空 |
+| `REACHY_HA_TTS_PLATFORM` | TTS 平台名（`google_translate`、`cloud`、`piper` 等） | `google_translate` |
+
+未配置时配对码仍通过实体和日志显示，只是不播报。
